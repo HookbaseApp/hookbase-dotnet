@@ -151,6 +151,29 @@ public class SecretRedactionTests
     }
 
     [Fact]
+    public void Source_connection_requests_hide_the_provider_key()
+    {
+        var connect = new ConnectSourceRequest
+        {
+            Provider = ConnectionProvider.GitHub,
+            Credential = "github_pat_providerkey",
+            Events = new() { "push" },
+            GitHubRepository = "acme/shop"
+        }.ToString();
+        var update = new UpdateSourceConnectionRequest { Credential = "github_pat_providerkey", ReconcileEnabled = true }.ToString();
+
+        Assert.DoesNotContain("github_pat_providerkey", connect);
+        Assert.DoesNotContain("github_pat_providerkey", update);
+        Assert.StartsWith("ConnectSourceRequest { Provider = github, Credential = [redacted], ", connect);
+        Assert.Contains("GitHubRepository = acme/shop", connect);
+        Assert.Equal("UpdateSourceConnectionRequest { Credential = [redacted], ReconcileEnabled = True }", update);
+
+        // An unset key prints empty, so the output still shows whether one was sent.
+        Assert.Equal("UpdateSourceConnectionRequest { Credential = , ReconcileEnabled = False }",
+            new UpdateSourceConnectionRequest { ReconcileEnabled = false }.ToString());
+    }
+
+    [Fact]
     public void Storage_configs_hide_their_keys()
     {
         var s3 = new S3Config("bucket", "us-east-1", "AKIAEXAMPLE", "s3_secret_key").ToString();

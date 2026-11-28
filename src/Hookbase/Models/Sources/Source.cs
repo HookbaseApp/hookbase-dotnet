@@ -93,6 +93,13 @@ public record Source
     /// </summary>
     public List<string> AllowedMethods { get; init; } = new();
 
+    /// <summary>
+    /// The source's connection to its provider (Stripe, GitHub or Paddle), or null when it is not
+    /// connected. Returned by list and get; read the whole connection with
+    /// <c>SourcesResource.GetConnectionAsync</c>.
+    /// </summary>
+    public SourceConnectionSummary? Connection { get; init; }
+
     public string? CreatedAt { get; init; }
     public string? UpdatedAt { get; init; }
 

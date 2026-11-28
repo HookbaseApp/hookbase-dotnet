@@ -110,7 +110,7 @@ public class ApiClient : IApiClient, IDisposable
         }
     }
 
-    public async Task<TResponse> RequestAsync<TResponse>(
+    public Task<TResponse> RequestAsync<TResponse>(
         HttpMethod method,
         string path,
         object? body = null,
@@ -118,9 +118,33 @@ public class ApiClient : IApiClient, IDisposable
         string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
     {
+        return RequestAsync<TResponse>(method, path, body, queryParams, idempotencyKey,
+            retryAmbiguousFailures: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// The public <c>RequestAsync</c>, with a choice about retrying after an ambiguous failure.
+    /// </summary>
+    /// <remarks>
+    /// With <c>retryAmbiguousFailures</c> false, a timeout, a network error or a 5xx is thrown at
+    /// once instead of retried, for every method: each can come after the API has already acted.
+    /// Connecting a source registers a webhook at the provider, so a second attempt could register
+    /// it twice and spends the connect rate limit; the caller reads the connection back instead.
+    /// A 429 is retried as usual: a rate-limited request was refused, not carried out. Internal so
+    /// that only the SDK's own resources set it; <c>MaxRetries = 0</c> would stop 429 retries too.
+    /// </remarks>
+    internal async Task<TResponse> RequestAsync<TResponse>(
+        HttpMethod method,
+        string path,
+        object? body,
+        Dictionary<string, string>? queryParams,
+        string? idempotencyKey,
+        bool retryAmbiguousFailures,
+        CancellationToken cancellationToken)
+    {
         var url = BuildUrl(path, queryParams);
         var attempt = 0;
-        var canRetry = IsRetrySafe(method, idempotencyKey);
+        var canRetry = retryAmbiguousFailures && IsRetrySafe(method, idempotencyKey);
 
         while (true)
         {

@@ -74,6 +74,27 @@ public record EventDetail
     public object? EncryptFields { get; init; }
     public object? MaskFields { get; init; }
     public List<EventDeliveryInfo>? Deliveries { get; init; }
+
+    /// <summary>
+    /// Set when the provider had failed to deliver the event and connected-source recovery got it
+    /// to the source; otherwise null.
+    /// </summary>
+    public EventRecovery? Recovery { get; init; }
+}
+
+/// <summary>
+/// How connected-source recovery got an event to its source (<see cref="EventDetail.Recovery"/>,
+/// <see cref="EventDebugData.Recovery"/>).
+/// </summary>
+public record EventRecovery
+{
+    /// <summary>
+    /// <c>self_ingest</c> (Stripe), <c>redelivery</c> (GitHub) or <c>replay</c> (Paddle). An open
+    /// string.
+    /// </summary>
+    public string? Method { get; init; }
+
+    public string? RecoveredAt { get; init; }
 }
 
 /// <summary>
@@ -276,4 +297,7 @@ public record EventDebugData
 
     /// <summary><c>unsigned</c> when the sender attached no signature at all; otherwise null.</summary>
     public string? SignatureIssue { get; init; }
+
+    /// <summary>As on <see cref="EventDetail.Recovery"/>.</summary>
+    public EventRecovery? Recovery { get; init; }
 }
