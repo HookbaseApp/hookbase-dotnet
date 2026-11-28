@@ -121,6 +121,49 @@ WhatsApp sources also carry a Meta verify token (`CreateSourceRequest.VerifyToke
 after registration: read it with `GetPendingVerificationAsync`, paste it into Notion's verify
 form, then `AdoptPendingVerificationAsync`.
 
+#### Connected sources (Stripe, GitHub, Paddle)
+
+Connect a source with a least-privilege provider API key and Hookbase registers the webhook,
+takes its signing secret, and (on Pro and Business plans) recovers events the provider failed to
+deliver. The key is stored encrypted and never returned, and it never appears in the request
+records' `ToString()`.
+
+```csharp
+var result = await client.Sources.ConnectAsync("stripe-prod", new ConnectSourceRequest
+{
+    Provider = ConnectionProvider.Stripe,
+    Credential = stripeRestrictedKey, // rk_live_... with Webhook Endpoints: Write, Events: Read
+    Events = new() { "checkout.session.completed", "invoice.paid" } // omit for every event
+});
+foreach (var warning in result.Warnings)
+    Console.WriteLine(warning); // e.g. another webhook already delivers to this source
+
+var connection = await client.Sources.GetConnectionAsync("stripe-prod"); // null when not connected
+Console.WriteLine($"{connection?.Status} {connection?.CredentialHint} recovered={connection?.RecoveredTotal}");
+
+// Replace the key, or turn recovery on or off
+await client.Sources.UpdateConnectionAsync("stripe-prod", new UpdateSourceConnectionRequest { Credential = newKey });
+
+// Recover now instead of at the next scheduled run, then read the ledger
+await client.Sources.RunRecoveryAsync("stripe-prod");
+var gaveUp = await client.Sources.ListRecoveryItemsAsync("stripe-prod", RecoveryItemStatus.GaveUp, limit: 20);
+
+var disconnected = await client.Sources.DisconnectAsync("stripe-prod");
+if (!disconnected.RemoteRemoved) Console.WriteLine(disconnected.Message);
+```
+
+GitHub takes `GitHubRepository = "owner/repo"` or `GitHubOrganization`. `Source.Connection`
+(list and get) summarises the connection, and `EventDetail.Recovery` marks an event recovery got
+to the source.
+
+`ConnectAsync`, and `UpdateConnectionAsync` with a `Credential`, are not retried after a timeout,
+a network error or a 5xx, whatever `MaxRetries` is: the connect may have gone through, and a
+second attempt could register a second webhook. A 429 is still retried. After such a failure,
+or a 503 with `Code` `CONNECT_OUTCOME_UNKNOWN`, call `GetConnectionAsync` before connecting again.
+Errors carry the API's `Code` (`INVALID_CREDENTIAL`, `PROVIDER_CREDENTIAL_INVALID`,
+`CONNECTION_CONFLICT`, `RATE_LIMITED` ...); a refused `RunRecoveryAsync` is a
+`ConflictException` with `Code` `RECONCILE_REFUSED` and the reason in `Details["reason"]`.
+
 ### Working with Destinations and Deliveries
 
 A destination's `Type` is one of `Http` (the default), the queues `Sqs`, `EventBridge`,
@@ -523,6 +566,24 @@ await foreach (var app in client.Applications.ListAllAsync())
 
 ## Advanced Usage
 
+### Upgrading to 5.3
+
+5.3 adds members only; code written against 5.2 compiles unchanged.
+
+- **Connected sources.** `Sources.GetConnectionAsync`, `ConnectAsync`, `UpdateConnectionAsync`,
+  `DisconnectAsync`, `RunRecoveryAsync` and `ListRecoveryItemsAsync` manage a source's connection
+  to Stripe, GitHub or Paddle and its event recovery (see
+  [Connected sources](#connected-sources-stripe-github-paddle)). New models: `SourceConnection`,
+  `RecoveryRun`, `RecoveryItem`, `ConnectSourceRequest`, `UpdateSourceConnectionRequest`,
+  `ConnectSourceResult` and `DisconnectSourceResult`, with `ConnectionProvider`,
+  `ConnectionStatus` and `RecoveryItemStatus` constants. `Source.Connection` is the connection
+  summary on list and get; `EventDetail.Recovery` and `EventDebugData.Recovery` say how recovery
+  got an event to its source.
+- **No retry after an ambiguous failure for a connect.** `ConnectAsync`, and
+  `UpdateConnectionAsync` with a `Credential`, send the request once on a timeout, a network
+  error or a 5xx; 429 is retried as before. Every other call keeps the retry policy under
+  [Retries](#retries).
+
 ### Upgrading to 5.2
 
 5.2 adds members and overloads only; code written against 5.1 compiles unchanged.
@@ -663,6 +724,11 @@ a POST is retried on those only when it carries an idempotency key; a POST witho
 `Messages.SendAsync` always sends a key (`IdempotencyKey`, else the deprecated `EventId`, else
 one generated per call), so sends are retried safely.
 
+`Sources.ConnectAsync`, and `Sources.UpdateConnectionAsync` with a `Credential`, are retried on
+429 only, whatever their method: each registers or checks a webhook at the provider, so a repeat
+after a 5xx, network error or timeout could register it twice. Read the connection back with
+`GetConnectionAsync` instead.
+
 ### Idempotency Keys
 
 ```csharp
@@ -684,7 +750,7 @@ await client.Messages.SendAsync(new SendMessageRequest
 
 | Resource | Methods |
 |----------|---------|
-| **Sources** | List (paged and `ListAllAsync`), get, create, update, delete, bulk delete, rotate and reveal secret, verify token get/rotate, pending verification get/adopt, export, import |
+| **Sources** | List (paged and `ListAllAsync`), get, create, update, delete, bulk delete, rotate and reveal secret, verify token get/rotate, pending verification get/adopt, provider connection get/connect/update/disconnect, run recovery, list recovery items, export, import |
 | **Providers** | Public catalog: list, get, event types and sample payloads |
 | **Destinations** | List (paged and `ListAllAsync`), get, create, update, delete, bulk delete, test (with a payload: bridge dry run), reveal and rotate signing secret, export, import |
 | **Routes** | List, get, create, update, delete, bulk delete, bulk update, export, import, circuit breaker status/reset/config |
