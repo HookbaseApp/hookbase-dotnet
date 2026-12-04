@@ -110,6 +110,9 @@ switch (provider.SignatureVerification?.SecretSource)
     case SecretSource.Operator:
         // omit it; CreateAsync returns the generated secret once
         break;
+    case SecretSource.Either:
+        // omit it (CreateAsync returns the generated secret once) or paste the vendor's
+        break;
     case SecretSource.BuiltIn:
         // send none; Source.VerifiesWithoutSecret is true
         break;

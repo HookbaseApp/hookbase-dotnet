@@ -204,8 +204,9 @@ public record CreateSourceRequest
     /// The secret the provider signs with. What it must be depends on the provider (see
     /// <see cref="Hookbase.Models.Common.SecretSource"/>): vendor-issued secrets are required for
     /// some providers and format-checked, built-in key providers refuse one with a 400, and for
-    /// operator-chosen secrets omitting it makes the API generate one, returned once on the
-    /// created source.
+    /// operator-chosen secrets (<see cref="Hookbase.Models.Common.SecretSource.Operator"/> or
+    /// <see cref="Hookbase.Models.Common.SecretSource.Either"/>) omitting it makes the API
+    /// generate one, returned once on the created source.
     /// </summary>
     [JsonPropertyName("signingSecret")]
     public string? SigningSecret { get; init; }

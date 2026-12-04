@@ -137,7 +137,8 @@ public class SourcesResource : BaseResource
     /// Replace the signing secret with a freshly generated one and return it.
     /// </summary>
     /// <remarks>
-    /// Only applies where Hookbase chooses the secret. The API answers 400
+    /// Only applies where Hookbase can choose the secret, which includes providers whose catalog
+    /// <c>SecretSource</c> is <c>operator</c> or <c>either</c>. The API answers 400
     /// (<see cref="Hookbase.Exceptions.ValidationException"/>) for providers whose key is built in
     /// (wise, aws-sns), that verify with a public key (paste the vendor's new key with
     /// <see cref="UpdateAsync"/> instead), that issue their own secret (standard-webhooks and
