@@ -148,7 +148,26 @@ public record EventDebugInfo
     }
 
     public System.Text.Json.JsonElement? Timing { get; init; }
+
+    /// <summary>
+    /// How each of the source's routes treats the event (its filter, and for a shadow route its
+    /// sample), as raw JSON. Read them typed with <see cref="GetFilterEvaluations"/>.
+    /// </summary>
     public System.Text.Json.JsonElement? FilterEvaluations { get; init; }
+
+    /// <summary>
+    /// <see cref="FilterEvaluations"/> as <see cref="EventDebugFilterEvaluation"/> records, one per
+    /// route; empty when there are none. Parsed on each call.
+    /// </summary>
+    public IReadOnlyList<EventDebugFilterEvaluation> GetFilterEvaluations()
+    {
+        if (FilterEvaluations is not { ValueKind: System.Text.Json.JsonValueKind.Array } evaluations)
+            return Array.Empty<EventDebugFilterEvaluation>();
+
+        return System.Text.Json.JsonSerializer.Deserialize<List<EventDebugFilterEvaluation>>(evaluations, HookbaseJson.Options)
+            ?? new List<EventDebugFilterEvaluation>();
+    }
+
     public System.Text.Json.JsonElement? RecentConfigChanges { get; init; }
 
     /// <summary>Holds <c>curlCommand</c>.</summary>
@@ -231,6 +250,52 @@ public record EventDebugDelivery
 
     /// <summary>The route's circuit breaker; null when the route no longer exists.</summary>
     public EventDebugRouteCircuit? RouteCircuit { get; init; }
+}
+
+/// <summary>
+/// One route on the event debugger (<c>GET /api/events/:id/debug</c>, <c>filterEvaluations[]</c>),
+/// read with <see cref="EventDebugInfo.GetFilterEvaluations"/>: whether its filter passes the event
+/// and, for a shadow route, whether the event is in its sample.
+/// </summary>
+public record EventDebugFilterEvaluation
+{
+    public string? RouteId { get; init; }
+    public string? RouteName { get; init; }
+
+    /// <summary>The route has a filter (its own conditions or a saved filter).</summary>
+    public bool HasFilter { get; init; }
+
+    /// <summary>
+    /// The filter's trace (whether it passed, and each condition's result) as raw JSON; null
+    /// without a filter, or when the payload or the conditions could not be read.
+    /// </summary>
+    public System.Text.Json.JsonElement? Evaluation { get; init; }
+
+    /// <summary>Why the filter conditions could not be read; null otherwise.</summary>
+    public string? ParseError { get; init; }
+
+    /// <summary>
+    /// <c>live</c>, or <c>shadow</c> for a route to a shadow destination (it copies a sample and
+    /// makes no deliveries); see <c>Route.Mode</c>. Null from an API that predates shadow traffic.
+    /// An open string.
+    /// </summary>
+    public string? Mode { get; init; }
+
+    /// <summary>A shadow route's share of matching events copied (0.0001 to 1); null for a live route.</summary>
+    public double? SampleRate { get; init; }
+
+    /// <summary>Shadow routes only: whether this event is in the route's sample; null otherwise.</summary>
+    public EventDebugShadowSample? Shadow { get; init; }
+}
+
+/// <summary>Whether an event is in a shadow route's sample (<see cref="EventDebugFilterEvaluation.Shadow"/>).</summary>
+public record EventDebugShadowSample
+{
+    /// <summary>The event is in the sample, by the route's current settings.</summary>
+    public bool InSample { get; init; }
+
+    /// <summary>What happens to the event on this route, in words.</summary>
+    public string? Note { get; init; }
 }
 
 /// <summary>The destination of an <see cref="EventDebugDelivery"/>.</summary>

@@ -164,6 +164,39 @@ Errors carry the API's `Code` (`INVALID_CREDENTIAL`, `PROVIDER_CREDENTIAL_INVALI
 `CONNECTION_CONFLICT`, `RATE_LIMITED` ...); a refused `RunRecoveryAsync` is a
 `ConflictException` with `Code` `RECONCILE_REFUSED` and the reason in `Details["reason"]`.
 
+#### Header auth (bearer, basic, custom header)
+
+For a sender that can't sign its requests, a source can check a static credential in a header
+instead of a signature. `VerificationMethod` is `signature` (the default), `bearer`, `basic` or
+`header`; `SourceVerificationMethod` lists them, and the property is an open string. The
+credential is the source's signing secret: omit `SigningSecret` and the API generates one,
+returned once.
+
+```csharp
+var partner = await client.Sources.CreateAsync(new CreateSourceRequest
+{
+    Name = "Partner feed",
+    Slug = "partner-feed",
+    VerificationMethod = SourceVerificationMethod.Header,
+    VerificationHeader = "X-Webhook-Token" // stored lowercase
+});
+await secretStore.SaveAsync("partner-feed/token", partner.SigningSecret!);
+
+// Switch to Authorization: Bearer <token>. Leaving the header method clears VerificationHeader.
+await client.Sources.UpdateAsync(partner.Id!, new UpdateSourceRequest
+{
+    VerificationMethod = SourceVerificationMethod.Bearer
+});
+```
+
+For `basic`, set `SigningSecret` to `username:password` (or its base64). Only `bearer` and
+`header` share a credential; any other switch (from the signature into header auth, to or from
+`basic`, or back to the signature for most providers) takes the new secret in `SigningSecret` in
+the same update. The API checks the values and answers a 400 for, among others, a header it
+reserves, a weak typed credential, or a provider verified with a key it publishes (wise,
+aws-sns). `VerificationHeader` is cleared with `Clear = { SourceField.VerificationHeader }`.
+Both fields come back on list, get and export, and import takes them.
+
 ### Working with Destinations and Deliveries
 
 A destination's `Type` is one of `Http` (the default), the queues `Sqs`, `EventBridge`,
@@ -207,6 +240,49 @@ var replay = await client.Deliveries.ReplayAsync("dlv_123", new ReplayDeliveryRe
 });
 Console.WriteLine($"Queued {replay.DeliveryId}");
 ```
+
+#### Shadow traffic
+
+A shadow destination receives sampled, scrubbed copies of real events, for trying a new receiver
+on production traffic. Each copy is sent at most once and touches no deliveries, circuits, alerts
+or usage; the route's shadow-delivery log is its only record. Pro and Business plans only (a
+`ForbiddenException` otherwise).
+
+```csharp
+// Purpose is set on create and can't change. A shadow destination is HTTP, without a static IP,
+// and points at an external host or one of your tunnels.
+var laptop = await client.Destinations.CreateAsync(new CreateDestinationRequest
+{
+    Name = "Laptop (new handler)",
+    Url = "https://my-tunnel.example.com/hook",
+    Purpose = DestinationPurpose.Shadow
+});
+
+// A route to it is a shadow route: Mode reads "shadow", and SampleRate (0.0001 to 1) picks the
+// share of matching events to copy. Live routes read a null SampleRate.
+var route = await client.Routes.CreateAsync(new CreateRouteRequest
+{
+    Name = "Stripe to laptop",
+    SourceId = "src_123",
+    DestinationId = laptop.Id!,
+    SampleRate = 0.05
+});
+
+// The copy log, newest first: one page, or all of it
+var page = await client.Routes.ListShadowDeliveriesAsync(route.Id!, limit: 50);
+await foreach (var copy in client.Routes.ListAllShadowDeliveriesAsync(route.Id!))
+    Console.WriteLine($"{copy.CreatedAt} {copy.Status} {copy.Reason} {copy.StatusCode}");
+```
+
+`Purpose`, `Mode`, `ShadowDelivery.Status` and `ShadowDelivery.Reason` are open strings, with
+`DestinationPurpose`, `ShadowDeliveryStatus` and `ShadowDeliveryReason` listing the values known
+at release. `Error` and `ResponseExcerpt` are text the receiver wrote: keep them out of logs.
+Errors carry the API's `Code`: `PURPOSE_IMMUTABLE` and `ROUTE_PURPOSE_CONFLICT` are
+`ConflictException`s; `SHADOW_DESTINATION_HTTP_ONLY`, `SAMPLE_RATE_NOT_ALLOWED` (a sample rate on
+a live route), `SAMPLE_RATE_INVALID`, `INVALID_CURSOR` and `SHADOW_DESTINATION_NOT_ALLOWED` (a
+replay to a shadow destination) are `ValidationException`s. Shadow routes have no failover.
+`EventDebugInfo.GetFilterEvaluations()` shows, per route, the mode, the sample rate and whether
+the event is in the sample.
 
 ### Auto-pagination with IAsyncEnumerable
 
@@ -566,6 +642,25 @@ await foreach (var app in client.Applications.ListAllAsync())
 
 ## Advanced Usage
 
+### Upgrading to 5.4
+
+5.4 adds members only; code written against 5.3 compiles unchanged.
+
+- **Shadow traffic.** `Destination.Purpose` and `CreateDestinationRequest.Purpose`
+  (`DestinationPurpose`), `Route.Mode` and `SampleRate` on `Route`, `CreateRouteRequest`,
+  `UpdateRouteRequest` and `ExportedRoute`. `Routes.ListShadowDeliveriesAsync` (a `CursorPage`)
+  and `ListAllShadowDeliveriesAsync` read a shadow route's copy log as `ShadowDelivery` records,
+  with `ShadowDeliveryStatus` and `ShadowDeliveryReason` constants. `EventDebugInfo` gains
+  `GetFilterEvaluations()` (`EventDebugFilterEvaluation`, `EventDebugShadowSample`). See
+  [Shadow traffic](#shadow-traffic). `UpdateDestinationRequest.Purpose` exists only to assert the
+  stored value; leave it null.
+- **Header auth.** `VerificationMethod` and `VerificationHeader` on `Source`,
+  `CreateSourceRequest` and `UpdateSourceRequest`, `SourceVerificationMethod` constants, and
+  `SourceField.VerificationHeader` for `Clear`. See
+  [Header auth](#header-auth-bearer-basic-custom-header).
+- **Unset stays unsent.** None of the new request members is sent while it is null, so existing
+  requests produce the same JSON.
+
 ### Upgrading to 5.3
 
 5.3 adds members only; code written against 5.2 compiles unchanged.
@@ -753,8 +848,8 @@ await client.Messages.SendAsync(new SendMessageRequest
 | **Sources** | List (paged and `ListAllAsync`), get, create, update, delete, bulk delete, rotate and reveal secret, verify token get/rotate, pending verification get/adopt, provider connection get/connect/update/disconnect, run recovery, list recovery items, export, import |
 | **Providers** | Public catalog: list, get, event types and sample payloads |
 | **Destinations** | List (paged and `ListAllAsync`), get, create, update, delete, bulk delete, test (with a payload: bridge dry run), reveal and rotate signing secret, export, import |
-| **Routes** | List, get, create, update, delete, bulk delete, bulk update, export, import, circuit breaker status/reset/config |
-| **Events** | List (`ListPageAsync`, `ListAllAsync`), get, debug (typed deliveries with `GetDeliveries()`) |
+| **Routes** | List, get, create, update, delete, bulk delete, bulk update, export, import, circuit breaker status/reset/config, shadow deliveries (`ListShadowDeliveriesAsync`, `ListAllShadowDeliveriesAsync`) |
+| **Events** | List (`ListPageAsync`, `ListAllAsync`), get, debug (typed deliveries with `GetDeliveries()`, typed route entries with `GetFilterEvaluations()`) |
 | **Deliveries** | List, get, replay (as is, or with payload, destination, transform or header edits) |
 | **Transforms** | List, get, create, update, delete, test, engines |
 | **Filters** | List, get, create, update, delete, test |
