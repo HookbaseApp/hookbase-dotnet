@@ -192,6 +192,69 @@ public class RoutesResource : BaseResource
         return await GetAsync(id, cancellationToken);
     }
 
+    /// <summary>
+    /// One page of a shadow route's copy log, newest first: each sampled event the route copied to
+    /// its shadow destination, or skipped. Pass the returned <see cref="CursorPage{T}.NextCursor"/>
+    /// back as <paramref name="cursor"/> for the next page; it is null on the last page. A live
+    /// route's log is empty.
+    /// </summary>
+    /// <param name="routeId">The route's ID.</param>
+    /// <param name="limit">1 to 100; the API's default is 50.</param>
+    /// <param name="cursor">The <c>NextCursor</c> of the previous page.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <remarks>
+    /// An unknown route throws <see cref="Hookbase.Exceptions.NotFoundException"/>; a cursor the API
+    /// did not issue, a <see cref="Hookbase.Exceptions.ValidationException"/> with <c>Code</c>
+    /// <c>INVALID_CURSOR</c>.
+    /// </remarks>
+    public async Task<CursorPage<ShadowDelivery>> ListShadowDeliveriesAsync(
+        string routeId,
+        int? limit = null,
+        string? cursor = null,
+        CancellationToken cancellationToken = default)
+    {
+        var queryParams = new Dictionary<string, string>();
+        if (limit.HasValue) queryParams["limit"] = limit.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(cursor)) queryParams["cursor"] = cursor;
+
+        var response = await ApiClient.RequestAsync<ShadowDeliveriesResponse>(
+            HttpMethod.Get,
+            $"/api/routes/{Uri.EscapeDataString(routeId)}/shadow-deliveries",
+            queryParams: queryParams,
+            cancellationToken: cancellationToken
+        );
+
+        return new CursorPage<ShadowDelivery>
+        {
+            Data = response.ShadowDeliveries,
+            HasMore = !string.IsNullOrEmpty(response.NextCursor),
+            NextCursor = response.NextCursor
+        };
+    }
+
+    /// <summary>
+    /// Iterate through a shadow route's whole copy log, newest first, following the API's cursor
+    /// (100 entries a request).
+    /// </summary>
+    public async IAsyncEnumerable<ShadowDelivery> ListAllShadowDeliveriesAsync(
+        string routeId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        string? cursor = null;
+
+        while (true)
+        {
+            var page = await ListShadowDeliveriesAsync(routeId, 100, cursor, cancellationToken);
+            foreach (var item in page.Data)
+            {
+                yield return item;
+            }
+            // The API sends a cursor whenever a page is full, so the last page can be empty.
+            if (!page.HasMore || page.Data.Count == 0) yield break;
+            cursor = page.NextCursor;
+        }
+    }
+
     // Internal response types
     private record ListRoutesResponse
     {
@@ -207,5 +270,11 @@ public class RoutesResource : BaseResource
     private record SuccessResponse
     {
         public bool Success { get; init; }
+    }
+
+    private record ShadowDeliveriesResponse
+    {
+        public List<ShadowDelivery> ShadowDeliveries { get; init; } = new();
+        public string? NextCursor { get; init; }
     }
 }

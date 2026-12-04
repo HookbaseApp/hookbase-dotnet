@@ -89,6 +89,24 @@ public sealed class DestinationTypeJsonConverter : JsonConverter<DestinationType
 }
 
 /// <summary>
+/// Values of <see cref="Destination.Purpose"/> (and of <c>Route.Mode</c>, which is its destination's
+/// purpose). The property is an open string; these are the values known at release.
+/// </summary>
+public static class DestinationPurpose
+{
+    /// <summary>A destination that gets deliveries: every matching event, retried. The default.</summary>
+    public const string Live = "live";
+
+    /// <summary>
+    /// A shadow destination: its routes send it sampled copies of matching events, with personal
+    /// data replaced by realistic fakes, once each with no retries, and never a delivery. It must be
+    /// an HTTP destination without a static IP, pointing at an external host or one of the
+    /// organization's own tunnels. Pro and Business plans.
+    /// </summary>
+    public const string Shadow = "shadow";
+}
+
+/// <summary>
 /// S3 warehouse destination configuration.
 /// </summary>
 public record S3Config(
@@ -321,6 +339,13 @@ public record Destination
     public string? SigningSecret { get; init; }
 
     /// <summary>
+    /// <see cref="DestinationPurpose.Live"/> or <see cref="DestinationPurpose.Shadow"/>, set on
+    /// create and never changed. Returned by create, get, list and export; null from an API that
+    /// predates shadow traffic, where every destination is live. An open string.
+    /// </summary>
+    public string? Purpose { get; init; }
+
+    /// <summary>
     /// <see cref="Config"/> as a <see cref="BridgeConfig"/> when this is a bridge destination;
     /// null for any other type or when there is no config. Parsed on each call.
     /// </summary>
@@ -390,6 +415,20 @@ public record CreateDestinationRequest
     public bool? UseStaticIp { get; init; }
     public int? BatchSize { get; init; }
     public int? BatchWindowSeconds { get; init; }
+
+    /// <summary>
+    /// <see cref="DestinationPurpose.Shadow"/> makes a shadow destination, which only ever gets
+    /// sampled, scrubbed copies from its routes; null (not sent) or <see cref="DestinationPurpose.Live"/>
+    /// makes a live one. It can't be changed later.
+    /// </summary>
+    /// <remarks>
+    /// The API enforces the rules and answers with a <c>Code</c>: a shadow destination must be
+    /// <c>http</c> (400 <c>SHADOW_DESTINATION_HTTP_ONLY</c>) without a static IP
+    /// (<c>SHADOW_STATIC_IP_UNSUPPORTED</c>), and its URL must be an external host or one of the
+    /// organization's own tunnel URLs (<c>SHADOW_URL_REFUSED</c>, <c>SHADOW_TUNNEL_NOT_FOUND</c>).
+    /// Pro and Business plans only: otherwise a 403 (<see cref="Hookbase.Exceptions.ForbiddenException"/>).
+    /// </remarks>
+    public string? Purpose { get; init; }
 
     /// <summary>
     /// Returns this request with <see cref="Slug"/> resolved to the value that will be sent,
@@ -621,6 +660,13 @@ public record UpdateDestinationRequest
     public bool? UseStaticIp { get; init; }
     public int? BatchSize { get; init; }
     public int? BatchWindowSeconds { get; init; }
+
+    /// <summary>
+    /// A destination's purpose never changes, so leave this null (not sent). Set, it must equal the
+    /// stored purpose (a no-op); any other value is a <see cref="Hookbase.Exceptions.ConflictException"/>
+    /// with <c>Code</c> <c>PURPOSE_IMMUTABLE</c>.
+    /// </summary>
+    public string? Purpose { get; init; }
 }
 
 /// <summary>

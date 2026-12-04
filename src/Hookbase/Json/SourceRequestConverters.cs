@@ -90,6 +90,14 @@ internal sealed class SourceUpdatePayload
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? AllowedMethods { get; set; }
 
+    [JsonPropertyName("verificationMethod")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerificationMethod { get; set; }
+
+    [JsonPropertyName("verificationHeader")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerificationHeader { get; set; }
+
     internal static SourceUpdatePayload From(UpdateSourceRequest request) => new()
     {
         Name = request.Name,
@@ -110,7 +118,9 @@ internal sealed class SourceUpdatePayload
         DedupWindowHours = request.DedupWindowHours,
         DedupCustomHeader = request.DedupCustomHeader,
         TransientMode = request.TransientMode,
-        AllowedMethods = request.AllowedMethods
+        AllowedMethods = request.AllowedMethods,
+        VerificationMethod = request.VerificationMethod,
+        VerificationHeader = request.VerificationHeader
     };
 
     internal UpdateSourceRequest ToRequest() => new()
@@ -133,7 +143,9 @@ internal sealed class SourceUpdatePayload
         DedupWindowHours = DedupWindowHours,
         DedupCustomHeader = DedupCustomHeader,
         TransientMode = TransientMode,
-        AllowedMethods = AllowedMethods
+        AllowedMethods = AllowedMethods,
+        VerificationMethod = VerificationMethod,
+        VerificationHeader = VerificationHeader
     };
 }
 
@@ -158,7 +170,8 @@ public class UpdateSourceRequestConverter : JsonConverter<UpdateSourceRequest>
         [SourceField.DedupStrategy] = "dedupStrategy",
         [SourceField.DedupWindowHours] = "dedupWindowHours",
         [SourceField.DedupCustomHeader] = "dedupCustomHeader",
-        [SourceField.AllowedMethods] = "allowedMethods"
+        [SourceField.AllowedMethods] = "allowedMethods",
+        [SourceField.VerificationHeader] = "verificationHeader"
     };
 
     public override UpdateSourceRequest? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

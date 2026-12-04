@@ -6,6 +6,39 @@ using System.Text.Json.Serialization;
 namespace Hookbase.Models.Sources;
 
 /// <summary>
+/// How a source checks the requests it receives: values of <see cref="Source.VerificationMethod"/>,
+/// <see cref="CreateSourceRequest.VerificationMethod"/> and
+/// <see cref="UpdateSourceRequest.VerificationMethod"/>.
+/// </summary>
+/// <remarks>
+/// String constants, like <see cref="SourceProvider"/>: the property is an open string, so a
+/// method the API adds later reads and can be sent without an SDK release. For the three header
+/// methods the credential is the source's signing secret: omit it on create and the API generates
+/// one (returned once), or set one (16 to 1024 visible ASCII characters, at least 8 distinct). It
+/// is revealed and rotated as a signing secret is.
+/// </remarks>
+public static class SourceVerificationMethod
+{
+    /// <summary>The provider's own signature scheme. The default.</summary>
+    public const string Signature = "signature";
+
+    /// <summary><c>Authorization: Bearer &lt;signing secret&gt;</c>.</summary>
+    public const string Bearer = "bearer";
+
+    /// <summary>
+    /// <c>Authorization: Basic &lt;base64(username:password)&gt;</c>. Set the signing secret to
+    /// <c>username:password</c> or its base64; the API stores the base64.
+    /// </summary>
+    public const string Basic = "basic";
+
+    /// <summary>
+    /// The signing secret, as is, in the header named by <see cref="Source.VerificationHeader"/>
+    /// (e.g. <c>X-Webhook-Token</c>).
+    /// </summary>
+    public const string Header = "header";
+}
+
+/// <summary>
 /// Webhook source - inbound webhook endpoint.
 /// </summary>
 public record Source
@@ -22,6 +55,21 @@ public record Source
     /// <c>GET /api/catalog/providers</c>), or null. Set on create only.
     /// </summary>
     public string? CatalogProvider { get; init; }
+
+    /// <summary>
+    /// How the source checks requests: <see cref="SourceVerificationMethod.Signature"/> (the
+    /// provider's scheme), or a static credential, the signing secret, in a header
+    /// (<see cref="SourceVerificationMethod.Bearer"/>, <see cref="SourceVerificationMethod.Basic"/>,
+    /// <see cref="SourceVerificationMethod.Header"/>). Returned by create, get, list and export; null
+    /// from an API that predates header auth. An open string.
+    /// </summary>
+    public string? VerificationMethod { get; init; }
+
+    /// <summary>
+    /// The header a <see cref="SourceVerificationMethod.Header"/> source reads its token from,
+    /// stored lowercase; null for every other method.
+    /// </summary>
+    public string? VerificationHeader { get; init; }
 
     [JsonConverter(typeof(BooleanConverter))]
     public bool IsActive { get; init; } = true;
@@ -207,6 +255,23 @@ public record CreateSourceRequest
     public string? CatalogProvider { get; init; }
 
     /// <summary>
+    /// Check a static credential instead of the provider's signature: <see cref="SourceVerificationMethod.Bearer"/>,
+    /// <see cref="SourceVerificationMethod.Basic"/> or <see cref="SourceVerificationMethod.Header"/>
+    /// (with <see cref="VerificationHeader"/>). The credential is <see cref="SigningSecret"/>; omit
+    /// it and the API generates one, returned once. Null (not sent) is
+    /// <see cref="SourceVerificationMethod.Signature"/>. Providers verified with a key they publish
+    /// (wise, aws-sns) can't use header auth (400).
+    /// </summary>
+    public string? VerificationMethod { get; init; }
+
+    /// <summary>
+    /// For <see cref="SourceVerificationMethod.Header"/> only, and required with it: the header the
+    /// sender puts the token in, e.g. <c>X-Webhook-Token</c>. The API stores it lowercase and refuses
+    /// headers it reads for other purposes.
+    /// </summary>
+    public string? VerificationHeader { get; init; }
+
+    /// <summary>
     /// Prints the members as a record does, with <see cref="SigningSecret"/> and
     /// <see cref="VerifyToken"/> redacted.
     /// </summary>
@@ -274,6 +339,28 @@ public record UpdateSourceRequest
     /// Restrict the ingest endpoint to these HTTP verbs. Pass an empty list to accept any method again.
     /// </summary>
     public List<string>? AllowedMethods { get; init; }
+
+    /// <summary>
+    /// Switch how requests are checked (see <see cref="SourceVerificationMethod"/>). Null leaves it as
+    /// is. Switching to <see cref="SourceVerificationMethod.Header"/> needs
+    /// <see cref="VerificationHeader"/> unless the source already has one; switching away from it
+    /// clears the header.
+    /// </summary>
+    /// <remarks>
+    /// The credential moves with the method only between <see cref="SourceVerificationMethod.Bearer"/>
+    /// and <see cref="SourceVerificationMethod.Header"/>, which share a plain token. Any other switch
+    /// (into header auth from the signature, to or from <see cref="SourceVerificationMethod.Basic"/>,
+    /// or back to the signature for most providers) needs the new secret in
+    /// <see cref="SigningSecret"/> in the same update; the API answers a 400 otherwise.
+    /// </remarks>
+    public string? VerificationMethod { get; init; }
+
+    /// <summary>
+    /// The header a <see cref="SourceVerificationMethod.Header"/> source reads its token from. Null
+    /// leaves it as is; to clear it, use <c>Clear = { SourceField.VerificationHeader }</c>. Only
+    /// valid with the <c>header</c> method.
+    /// </summary>
+    public string? VerificationHeader { get; init; }
 
     /// <summary>
     /// Settings to send as an explicit JSON null.
@@ -354,7 +441,13 @@ public enum SourceField
     DedupCustomHeader,
 
     /// <summary>Clears <c>allowedMethods</c> (any method).</summary>
-    AllowedMethods
+    AllowedMethods,
+
+    /// <summary>
+    /// Clears <c>verificationHeader</c>. Only valid when the source does not end up on the
+    /// <c>header</c> method; switching away from it clears the header anyway.
+    /// </summary>
+    VerificationHeader
 }
 
 /// <summary>

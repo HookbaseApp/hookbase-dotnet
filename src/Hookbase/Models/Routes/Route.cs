@@ -74,6 +74,22 @@ public record Route
     public List<string>? FailoverDestinationIds { get; init; }
     public int? FailoverAfterAttempts { get; init; }
 
+    /// <summary>
+    /// <c>live</c>, or <c>shadow</c> for a route to a shadow destination: it sends sampled, scrubbed
+    /// copies instead of deliveries (see
+    /// <see cref="Hookbase.Resources.RoutesResource.ListShadowDeliveriesAsync"/>). Read-only: a
+    /// route's mode is its destination's purpose
+    /// (<see cref="Hookbase.Models.Destinations.DestinationPurpose"/>). Returned by create, get and
+    /// list; null from an API that predates shadow traffic. An open string.
+    /// </summary>
+    public string? Mode { get; init; }
+
+    /// <summary>
+    /// A shadow route's share of matching events copied, 0.0001 to 1 (1 when it was created without
+    /// one); null on a live route.
+    /// </summary>
+    public double? SampleRate { get; init; }
+
     // Joined fields from list/get
     public string? SourceName { get; init; }
     public string? SourceSlug { get; init; }
@@ -117,6 +133,14 @@ public record CreateRouteRequest
     /// (see <see cref="Route.HoldOnCircuitOpen"/>). Null leaves it as is (true on create).
     /// </summary>
     public bool? HoldOnCircuitOpen { get; init; }
+
+    /// <summary>
+    /// For a route to a shadow destination only: the share of matching events copied, 0.0001 to 1
+    /// (rounded to 0.0001). Null (not sent) copies every matching event. On a route to a live
+    /// destination it is a 400 with <c>Code</c> <c>SAMPLE_RATE_NOT_ALLOWED</c>; out of range,
+    /// <c>SAMPLE_RATE_INVALID</c>.
+    /// </summary>
+    public double? SampleRate { get; init; }
 }
 
 /// <summary>
@@ -144,6 +168,139 @@ public record UpdateRouteRequest
     /// (see <see cref="Route.HoldOnCircuitOpen"/>). Null leaves it as is (true on create).
     /// </summary>
     public bool? HoldOnCircuitOpen { get; init; }
+
+    /// <summary>
+    /// A shadow route's new sample rate, 0.0001 to 1. Null (not sent) leaves it as is. On a live
+    /// route it is a 400 with <c>Code</c> <c>SAMPLE_RATE_NOT_ALLOWED</c>.
+    /// </summary>
+    /// <remarks>
+    /// A route can't move between a live and a shadow destination: a <see cref="DestinationId"/> on
+    /// the other side is a <see cref="Hookbase.Exceptions.ConflictException"/> with <c>Code</c>
+    /// <c>ROUTE_PURPOSE_CONFLICT</c>.
+    /// </remarks>
+    public double? SampleRate { get; init; }
+}
+
+/// <summary>
+/// One sampled copy a shadow route sent, or skipped
+/// (<see cref="Hookbase.Resources.RoutesResource.ListShadowDeliveriesAsync"/>). Copies never create
+/// deliveries, so this log is their only record.
+/// </summary>
+/// <remarks>
+/// <see cref="Error"/> and <see cref="ResponseExcerpt"/> are text the receiver (or the route's
+/// transform) wrote: treat them as data, and keep them out of logs.
+/// </remarks>
+public record ShadowDelivery
+{
+    /// <summary>The copy's id. Its <c>webhook-id</c> and <c>X-Delivery-ID</c> are <c>shd_</c> followed by it.</summary>
+    public string? Id { get; init; }
+
+    public string? EventId { get; init; }
+    public string? RouteId { get; init; }
+
+    /// <summary>The destination when the copy was made.</summary>
+    public string? DestinationId { get; init; }
+
+    /// <summary>See <see cref="ShadowDeliveryStatus"/>. An open string.</summary>
+    public string? Status { get; init; }
+
+    /// <summary>
+    /// Why the copy was skipped or failed (see <see cref="ShadowDeliveryReason"/>); null for one that
+    /// was delivered or is still sending. An open string.
+    /// </summary>
+    public string? Reason { get; init; }
+
+    /// <summary>The receiver's HTTP status; null when no response came back.</summary>
+    public int? StatusCode { get; init; }
+
+    public int? LatencyMs { get; init; }
+
+    /// <summary>What went wrong; null when nothing did.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>Up to 2 KB of the receiver's response body.</summary>
+    public string? ResponseExcerpt { get; init; }
+
+    /// <summary>How many values were replaced with fakes.</summary>
+    public int? ScrubbedValues { get; init; }
+
+    public string? CreatedAt { get; init; }
+    public string? CompletedAt { get; init; }
+}
+
+/// <summary>
+/// Values of <see cref="ShadowDelivery.Status"/>. The property is an open string; these are the
+/// values known at release.
+/// </summary>
+public static class ShadowDeliveryStatus
+{
+    /// <summary>Being prepared or sent.</summary>
+    public const string Sending = "sending";
+
+    /// <summary>The receiver answered 2xx.</summary>
+    public const string Delivered = "delivered";
+
+    /// <summary>Sent, or tried, and failed (see <see cref="ShadowDelivery.Reason"/>). Not retried.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>Not sent (see <see cref="ShadowDelivery.Reason"/>).</summary>
+    public const string Skipped = "skipped";
+
+    /// <summary>
+    /// Still sending an hour after it started, with no outcome recorded. It may or may not have been
+    /// sent, and is never resent.
+    /// </summary>
+    public const string Unknown = "unknown";
+}
+
+/// <summary>
+/// Values of <see cref="ShadowDelivery.Reason"/>. The property is an open string; these are the
+/// values known at release.
+/// </summary>
+public static class ShadowDeliveryReason
+{
+    // Skipped
+
+    /// <summary>The event was over 15 minutes old by the copy's turn.</summary>
+    public const string Expired = "expired";
+
+    /// <summary>The route had a network error, a timeout or a 502-504 in the last 60 seconds.</summary>
+    public const string Paused = "paused";
+
+    public const string RouteUnavailable = "route_unavailable";
+    public const string Inactive = "inactive";
+    public const string SourceMismatch = "source_mismatch";
+    public const string UrlRefused = "url_refused";
+    public const string TunnelUnavailable = "tunnel_unavailable";
+    public const string ScrubberUnavailable = "scrubber_unavailable";
+    public const string PayloadUnavailable = "payload_unavailable";
+    public const string Undecryptable = "undecryptable";
+
+    /// <summary>The payload is over 256 KB.</summary>
+    public const string TooLarge = "too_large";
+
+    public const string RedactionFailed = "redaction_failed";
+
+    /// <summary>Only JSON objects and arrays are copied.</summary>
+    public const string NonJson = "non_json";
+
+    public const string TransformUnavailable = "transform_unavailable";
+
+    // Failed
+
+    public const string TransformFailed = "transform_failed";
+    public const string DestinationConfig = "destination_config";
+
+    /// <summary>No response within 10 seconds.</summary>
+    public const string Timeout = "timeout";
+
+    public const string NetworkError = "network_error";
+
+    /// <summary>
+    /// The receiver answered outside 200-299 (see <see cref="ShadowDelivery.StatusCode"/>).
+    /// Redirects are not followed.
+    /// </summary>
+    public const string HttpStatus = "http_status";
 }
 
 /// <summary>
@@ -238,6 +395,13 @@ public record ExportedRoute
     /// such a route leaves the setting alone (true for a new route).
     /// </summary>
     public bool? HoldOnCircuitOpen { get; init; }
+
+    /// <summary>
+    /// A shadow route's <see cref="Route.SampleRate"/>; null for a live route, and in an export made
+    /// before shadow traffic. Importing a null leaves an overwritten route's rate alone (1 for a new
+    /// shadow route). Whether the route is a shadow one is its destination's purpose.
+    /// </summary>
+    public double? SampleRate { get; init; }
 
     /// <summary>Same as <see cref="FilterSlug"/>; a value set here is sent as <c>filterSlug</c>.</summary>
     [JsonIgnore]
