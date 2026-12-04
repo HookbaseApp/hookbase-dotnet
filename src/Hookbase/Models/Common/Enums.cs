@@ -128,8 +128,8 @@ public static class SecretSource
     /// <summary>
     /// The vendor issues the secret; paste it as <c>SigningSecret</c>. For several providers
     /// (standard-webhooks, svix, clerk, resend, airtable, gitlab-signing-token,
-    /// supabase-auth-hooks, jira, and the discord and sendgrid public keys) it is required on
-    /// create and format-checked, both as a 400.
+    /// supabase-auth-hooks, and the discord and sendgrid public keys) it is required on create
+    /// and format-checked, both as a 400.
     /// </summary>
     public const string Provider = "provider";
 
@@ -138,6 +138,14 @@ public static class SecretSource
     /// once on the created source; paste that into the vendor.
     /// </summary>
     public const string Operator = "operator";
+
+    /// <summary>
+    /// The vendor issues a secret and also accepts one typed in (tally, sumsub, launchdarkly,
+    /// bitbucket, jira, heroku, calendly). Omit <c>SigningSecret</c> and Hookbase generates one,
+    /// returned once on the created source, to paste into the vendor; or paste the vendor's.
+    /// <c>RotateSecretAsync</c> is allowed, as for <see cref="Operator"/>.
+    /// </summary>
+    public const string Either = "either";
 
     /// <summary>Paste the vendor's public verification key (PEM or base64).</summary>
     public const string PublicKey = "public_key";
