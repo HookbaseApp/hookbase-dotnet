@@ -16,6 +16,10 @@ public record Filter
     public object? Conditions { get; init; }
     public string? Logic { get; init; }
 
+    /// <summary>
+    /// Whether the filter is on. While it is off, routes that use it by filter id stop applying it
+    /// and forward every event that passes their schema; inline route conditions are unaffected.
+    /// </summary>
     [JsonConverter(typeof(BooleanConverter))]
     public bool IsActive { get; init; } = true;
 
@@ -54,6 +58,15 @@ public record UpdateFilterRequest
     public string? Description { get; init; }
     public List<FilterConditionInput>? Conditions { get; init; }
     public string? Logic { get; init; }
+
+    /// <summary>
+    /// Turn the filter off or back on (a filter is always created on); null is not sent. While it
+    /// is off, routes that use it by filter id forward every event that passes their schema, which
+    /// can mean more deliveries; inline route conditions are unaffected. <c>true</c> re-checks the
+    /// saved conditions and is a 400 if a saved regex is unsafe: send new <see cref="Conditions"/>
+    /// with it.
+    /// </summary>
+    public bool? IsActive { get; init; }
 }
 
 /// <summary>

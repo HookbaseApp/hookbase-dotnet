@@ -241,6 +241,36 @@ public class InboundShapeFixTests
         Assert.Null(result.Results[1].FieldValue);
     }
 
+    [Fact]
+    public async Task Filter_isActive_reads_from_list_and_get()
+    {
+        var (client, t) = TestTransport.Create();
+        t.Respond($$"""{"filters":[{"id":"f1","conditions":"[]","logic":"AND","isActive":false}],{{Pagination}}}""");
+        t.Respond("""{"filter":{"id":"f1","conditions":"[]","logic":"AND","isActive":true}}""");
+
+        var page = await client.Filters.ListAsync();
+        var filter = await client.Filters.GetAsync("f1");
+
+        Assert.False(page.Data.Single().IsActive);
+        Assert.True(filter.IsActive);
+    }
+
+    [Fact]
+    public async Task Filter_update_sends_isActive_false_and_leaves_it_out_when_null()
+    {
+        var (client, t) = TestTransport.Create();
+        t.Respond("{\"success\":true}");
+        t.Respond("{\"success\":true}");
+
+        await client.Filters.UpdateAsync("f1", new UpdateFilterRequest { IsActive = false });
+        Assert.Equal(HttpMethod.Patch, t.Last.Method);
+        Assert.Equal("/api/filters/f1", t.Last.Path);
+        Assert.Equal("{\"isActive\":false}", t.Last.Body);
+
+        await client.Filters.UpdateAsync("f1", new UpdateFilterRequest { Name = "n" });
+        Assert.Equal("{\"name\":\"n\"}", t.Last.Body);
+    }
+
     // --- Status filters ----------------------------------------------------------------------
 
     [Theory]
