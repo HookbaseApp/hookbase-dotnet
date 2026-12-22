@@ -365,8 +365,60 @@ public class InboundShapeFixTests
         Assert.Equal("GET /api/cron/c1/executions", $"{t.Requests[0].Method} {t.Requests[0].Path}");
         Assert.Equal("?limit=5", t.Requests[0].Query);
         Assert.Equal("timeout", Assert.Single(executions).ErrorMessage);
+        Assert.Equal(30000, executions[0].LatencyMs);
         Assert.Equal("ECONNREFUSED", triggered.ErrorMessage);
         Assert.Equal("ECONNREFUSED", triggered.Error);
+        Assert.Equal(3, triggered.LatencyMs);
+    }
+
+    [Fact]
+    public async Task Cron_executions_list_reads_a_run_skipped_at_the_event_limit()
+    {
+        // A scheduled run the monthly event quota refused was never sent (api
+        // workers/cron-worker.ts recordSkippedRuns): no response and no latency, the reason in
+        // errorMessage. Shape as fn_cron_get_executions returns it through routes/cron.ts.
+        var (client, t) = TestTransport.Create();
+        t.Respond("""
+            {"executions":[{"id":"x3","cronJobId":"c1","status":"skipped","responseStatus":null,"responseBody":null,
+              "errorMessage":"Monthly event limit reached","latencyMs":null,
+              "startedAt":"2026-12-01T00:00:00Z","completedAt":"2026-12-01T00:00:00Z"}]}
+            """);
+
+        var skipped = Assert.Single(await client.CronJobs.ListExecutionsAsync("c1"));
+
+        Assert.Equal("skipped", skipped.Status);
+        Assert.Null(skipped.LatencyMs);
+        Assert.Null(skipped.ResponseStatus);
+        Assert.Null(skipped.ResponseBody);
+        Assert.Equal("Monthly event limit reached", skipped.ErrorMessage);
+        Assert.Equal("2026-12-01T00:00:00Z", skipped.CompletedAt);
+    }
+
+    [Fact]
+    public async Task Cron_executions_list_reads_a_run_still_in_flight()
+    {
+        // sp_cron_create_execution writes 'running' with nothing but the start; the latency comes
+        // with sp_cron_update_execution when the target answers.
+        var (client, t) = TestTransport.Create();
+        t.Respond("""
+            {"executions":[
+              {"id":"x2","cronJobId":"c1","status":"running","responseStatus":null,"responseBody":null,
+               "errorMessage":null,"latencyMs":null,"startedAt":"2026-11-30T23:59:00Z","completedAt":null},
+              {"id":"x1","cronJobId":"c1","status":"success","responseStatus":200,"responseBody":"ok",
+               "errorMessage":null,"latencyMs":87,"startedAt":"2026-11-30T23:58:00Z","completedAt":"2026-11-30T23:58:00Z"}]}
+            """);
+
+        var executions = await client.CronJobs.ListExecutionsAsync("c1");
+
+        Assert.Equal(2, executions.Count);
+        var running = executions[0];
+        Assert.Equal("running", running.Status);
+        Assert.Null(running.LatencyMs);
+        Assert.Null(running.ResponseStatus);
+        Assert.Null(running.ErrorMessage);
+        Assert.Null(running.CompletedAt);
+        Assert.Equal(87, executions[1].LatencyMs);
+        Assert.Equal(200, executions[1].ResponseStatus);
     }
 
     // --- API keys ----------------------------------------------------------------------------
