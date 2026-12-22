@@ -645,6 +645,20 @@ await foreach (var app in client.Applications.ListAllAsync())
 
 ## Advanced Usage
 
+### Upgrading to 5.5
+
+- **Fix: `CronJobExecution.LatencyMs` is an `int?`.** `CronJobs.ListExecutionsAsync` threw a
+  `HookbaseException` ("Failed to deserialize response") when the job's history held a run with
+  no latency: one still `running`, or a scheduled run the organization's monthly event limit
+  refused, which the API now records as `skipped`. A skipped run was not sent: `ErrorMessage`
+  says why, and `ResponseStatus`, `ResponseBody` and `LatencyMs` are null. Code that assigns
+  `LatencyMs` to an `int` no longer compiles; use `LatencyMs ?? 0`, or check for null first. A
+  comparison such as `LatencyMs > 1000` still compiles, and is false for null.
+- **Rebuild against 5.5.** The property's type changed, so an assembly compiled against 5.4 that
+  reads `LatencyMs` throws `MissingMethodException` with 5.5 until it is rebuilt.
+- **`skipped` status.** `CronJobExecution.Status` is still an open string; its documentation
+  lists `running`, `success`, `failed` and `skipped`.
+
 ### Upgrading to 5.4
 
 5.4 adds members only; code written against 5.3 compiles unchanged.
